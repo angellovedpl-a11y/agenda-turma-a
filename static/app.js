@@ -561,6 +561,11 @@ function renderViriatoFull(c){
       if(r.status===401){
         localStorage.removeItem("turmaA_authToken");
         S.history.push({role:"assistant",content:"Sessão expirada. Faça login no app para continuar nossa conversa."});
+      }else if(r.status===428){
+        const d=await r.json().catch(()=>({}));
+        if(CURRENT_USER)CURRENT_USER.legal_acceptance_required=true;
+        openLegalAcceptanceModal(d);
+        S.history.push({role:"assistant",content:"Antes de continuarmos, confirme o aceite dos Termos de Uso e da Política de Segurança na janela que abriu. Depois é só reenviar sua pergunta."});
       }else{
         const d=await r.json();
         const reply=d.text||d.reply||d.error||"Sem resposta.";
@@ -676,6 +681,11 @@ function renderViriato(){
       if(r.status===401){
         localStorage.removeItem("turmaA_authToken");
         S.history.push({role:"assistant",content:"Sessão expirada. Faça login no app para continuar nossa conversa."});
+      }else if(r.status===428){
+        const d=await r.json().catch(()=>({}));
+        if(CURRENT_USER)CURRENT_USER.legal_acceptance_required=true;
+        openLegalAcceptanceModal(d);
+        S.history.push({role:"assistant",content:"Antes de continuarmos, confirme o aceite dos Termos de Uso e da Política de Segurança na janela que abriu. Depois é só reenviar sua pergunta."});
       }else{
         const d=await r.json();
         const reply=d.text||d.reply||d.error||"Sem resposta.";
