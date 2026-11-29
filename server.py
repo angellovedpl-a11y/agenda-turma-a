@@ -1744,8 +1744,7 @@ class _GroqMessages:
 
     def create(self, model=None, max_tokens=1024, temperature=None,
                system=None, messages=None, **_ignored):
-        import urllib.request
-        import urllib.error
+        import httpx
         oai_msgs = []
         if system:
             oai_msgs.append({'role': 'system', 'content': system})
@@ -1763,26 +1762,28 @@ class _GroqMessages:
         }
         if temperature is not None:
             payload['temperature'] = temperature
-        body = json.dumps(payload).encode('utf-8')
-        # User-Agent de navegador: sem isso o Cloudflare na frente do Groq
-        # bloqueia o 'Python-urllib' padrao com 403 (error code 1010).
-        req = urllib.request.Request(
-            self._url, data=body, method='POST',
-            headers={'Authorization': f'Bearer {self._key}',
-                     'Content-Type': 'application/json',
-                     'User-Agent': ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
-                                    'AppleWebKit/537.36 (KHTML, like Gecko) '
-                                    'Chrome/120.0.0.0 Safari/537.36')})
+        # httpx (mesma lib do SDK oficial do Groq): a chamada via urllib era
+        # barrada pelo Cloudflare na frente do Groq (403 error code 1010) por
+        # assinatura/headers do cliente. httpx manda headers de navegador.
+        headers = {
+            'Authorization': f'Bearer {self._key}',
+            'Content-Type': 'application/json',
+            'User-Agent': ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+                           'AppleWebKit/537.36 (KHTML, like Gecko) '
+                           'Chrome/120.0.0.0 Safari/537.36'),
+        }
         try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
-                data = json.loads(resp.read().decode('utf-8'))
-        except urllib.error.HTTPError as e:
+            r = httpx.post(self._url, json=payload, headers=headers,
+                           timeout=self._timeout)
+            r.raise_for_status()
+            data = r.json()
+        except httpx.HTTPStatusError as e:
             detalhe = ''
             try:
-                detalhe = e.read().decode('utf-8')[:500]
+                detalhe = e.response.text[:500]
             except Exception:
                 pass
-            raise RuntimeError(f'Groq HTTP {e.code}: {detalhe}') from e
+            raise RuntimeError(f'Groq HTTP {e.response.status_code}: {detalhe}') from e
         choice = (data.get('choices') or [{}])[0]
         texto = ((choice.get('message') or {}).get('content')) or ''
         usage = data.get('usage') or {}
