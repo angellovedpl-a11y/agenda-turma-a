@@ -1675,7 +1675,10 @@ _GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 _GROQ_BASE_URL = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1").rstrip('/')
 _GROQ_MODEL_TEXT = os.environ.get("GROQ_MODEL_TEXT", "openai/gpt-oss-120b").strip()
 _GROQ_MODEL_VISION = os.environ.get("GROQ_MODEL_VISION", "meta-llama/llama-4-scout-17b-16e-instruct").strip()
-_GROQ_MAX_TOKENS = int(os.environ.get("GROQ_MAX_TOKENS", "8192"))
+# Teto de tokens da RESPOSTA. Groq free tier do gpt-oss-120b = 8000 TPM
+# (entrada + saida). 8192 de saida sozinho ja estoura; 2048 e suficiente
+# pra resposta de chat e deixa folga pra entrada (prompt + Biblioteca).
+_GROQ_MAX_TOKENS = int(os.environ.get("GROQ_MAX_TOKENS", "2048"))
 
 
 class _ShimBlock:
