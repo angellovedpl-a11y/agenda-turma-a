@@ -1673,7 +1673,7 @@ def buscar_fatos(query: str, top_k: int = 8,
 # ambiente (e garanta credito/chave Anthropic).
 _GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 _GROQ_BASE_URL = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1").rstrip('/')
-_GROQ_MODEL_TEXT = os.environ.get("GROQ_MODEL_TEXT", "llama-3.3-70b-versatile").strip()
+_GROQ_MODEL_TEXT = os.environ.get("GROQ_MODEL_TEXT", "openai/gpt-oss-120b").strip()
 _GROQ_MODEL_VISION = os.environ.get("GROQ_MODEL_VISION", "meta-llama/llama-4-scout-17b-16e-instruct").strip()
 _GROQ_MAX_TOKENS = int(os.environ.get("GROQ_MAX_TOKENS", "8192"))
 
