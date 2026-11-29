@@ -1764,10 +1764,15 @@ class _GroqMessages:
         if temperature is not None:
             payload['temperature'] = temperature
         body = json.dumps(payload).encode('utf-8')
+        # User-Agent de navegador: sem isso o Cloudflare na frente do Groq
+        # bloqueia o 'Python-urllib' padrao com 403 (error code 1010).
         req = urllib.request.Request(
             self._url, data=body, method='POST',
             headers={'Authorization': f'Bearer {self._key}',
-                     'Content-Type': 'application/json'})
+                     'Content-Type': 'application/json',
+                     'User-Agent': ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+                                    'AppleWebKit/537.36 (KHTML, like Gecko) '
+                                    'Chrome/120.0.0.0 Safari/537.36')})
         try:
             with urllib.request.urlopen(req, timeout=self._timeout) as resp:
                 data = json.loads(resp.read().decode('utf-8'))
