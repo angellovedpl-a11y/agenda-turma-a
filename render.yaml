@@ -30,6 +30,9 @@ services:
         sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
+      # Groq (gratis) — assume o Viriato quando presente (Anthropic sem credito).
+      - key: GROQ_API_KEY
+        sync: false
       - key: VOYAGE_API_KEY
         sync: false
       - key: GOOGLE_SERVICE_ACCOUNT_JSON

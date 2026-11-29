@@ -1662,15 +1662,154 @@ def buscar_fatos(query: str, top_k: int = 8,
     scored.sort(key=lambda x: (-x[0], -x[1].get('id', 0)))
     return [s[1] for s in scored[:top_k]]
 
-# Chave propria (Render/producao) tem prioridade; sem ela, cai no proxy
-# de IA da Replit (AI_INTEGRATIONS_*) pra transicao rodar nos dois lugares.
+# === Adaptador Groq (gratis) com interface compativel com a Anthropic ===
+# Motivo: a conta Anthropic ficou sem credito (o bot "Viriato" parou com
+# "Erro interno no chat"). O Groq roda Llama de graca e, no free tier, NAO
+# treina com os dados nem retem alem do necessario pra responder. Este shim
+# imita `_anthropic_client.messages.create(...)` pra NAO precisar mexer nos
+# ~5 pontos de chamada do codigo. Roteia sozinho: mensagem com imagem ->
+# modelo de visao (OCR); senao -> modelo de texto. Sem dependencia nova
+# (usa urllib da stdlib). Pra voltar pra Anthropic: remova GROQ_API_KEY do
+# ambiente (e garanta credito/chave Anthropic).
+_GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+_GROQ_BASE_URL = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1").rstrip('/')
+_GROQ_MODEL_TEXT = os.environ.get("GROQ_MODEL_TEXT", "llama-3.3-70b-versatile").strip()
+_GROQ_MODEL_VISION = os.environ.get("GROQ_MODEL_VISION", "meta-llama/llama-4-scout-17b-16e-instruct").strip()
+_GROQ_MAX_TOKENS = int(os.environ.get("GROQ_MAX_TOKENS", "8192"))
+
+
+class _ShimBlock:
+    __slots__ = ('text',)
+
+    def __init__(self, text):
+        self.text = text
+
+
+class _ShimUsage:
+    __slots__ = ('input_tokens', 'output_tokens')
+
+    def __init__(self, inp, out):
+        self.input_tokens = inp
+        self.output_tokens = out
+
+
+class _ShimResponse:
+    """Imita o retorno do Anthropic SDK: `.content[0].text` e `.usage`."""
+    __slots__ = ('content', 'usage', 'stop_reason')
+
+    def __init__(self, text, inp, out):
+        self.content = [_ShimBlock(text)]
+        self.usage = _ShimUsage(inp, out)
+        self.stop_reason = 'end_turn'
+
+
+class _GroqMessages:
+    def __init__(self, api_key, base_url, text_model, vision_model, max_tokens_cap, timeout):
+        self._key = api_key
+        self._url = base_url + '/chat/completions'
+        self._text_model = text_model
+        self._vision_model = vision_model
+        self._cap = max_tokens_cap
+        self._timeout = timeout
+
+    @staticmethod
+    def _conv_content(content):
+        # Converte content estilo Anthropic -> OpenAI/Groq.
+        # Retorna (content_convertido, tem_imagem).
+        if isinstance(content, str):
+            return content, False
+        if not isinstance(content, list):
+            return str(content), False
+        parts = []
+        tem_img = False
+        for b in content:
+            if not isinstance(b, dict):
+                parts.append({'type': 'text', 'text': str(b)})
+                continue
+            t = b.get('type')
+            if t == 'text':
+                parts.append({'type': 'text', 'text': b.get('text', '')})
+            elif t == 'image':
+                src = b.get('source', {}) or {}
+                if src.get('type') == 'base64':
+                    mt = src.get('media_type', 'image/png')
+                    data = src.get('data', '')
+                    parts.append({'type': 'image_url',
+                                  'image_url': {'url': f'data:{mt};base64,{data}'}})
+                    tem_img = True
+            elif t == 'image_url':
+                parts.append(b)
+                tem_img = True
+        return parts, tem_img
+
+    def create(self, model=None, max_tokens=1024, temperature=None,
+               system=None, messages=None, **_ignored):
+        import urllib.request
+        import urllib.error
+        oai_msgs = []
+        if system:
+            oai_msgs.append({'role': 'system', 'content': system})
+        tem_img = False
+        for m in (messages or []):
+            conv, img = self._conv_content(m.get('content', ''))
+            if img:
+                tem_img = True
+            oai_msgs.append({'role': m.get('role', 'user'), 'content': conv})
+        use_model = self._vision_model if tem_img else self._text_model
+        payload = {
+            'model': use_model,
+            'messages': oai_msgs,
+            'max_tokens': min(int(max_tokens or 1024), self._cap),
+        }
+        if temperature is not None:
+            payload['temperature'] = temperature
+        body = json.dumps(payload).encode('utf-8')
+        req = urllib.request.Request(
+            self._url, data=body, method='POST',
+            headers={'Authorization': f'Bearer {self._key}',
+                     'Content-Type': 'application/json'})
+        try:
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                data = json.loads(resp.read().decode('utf-8'))
+        except urllib.error.HTTPError as e:
+            detalhe = ''
+            try:
+                detalhe = e.read().decode('utf-8')[:500]
+            except Exception:
+                pass
+            raise RuntimeError(f'Groq HTTP {e.code}: {detalhe}') from e
+        choice = (data.get('choices') or [{}])[0]
+        texto = ((choice.get('message') or {}).get('content')) or ''
+        usage = data.get('usage') or {}
+        return _ShimResponse(texto,
+                             usage.get('prompt_tokens', 0),
+                             usage.get('completion_tokens', 0))
+
+
+class _GroqAnthropicShim:
+    """Objeto compativel com Anthropic(): expoe `.messages.create(...)`."""
+
+    def __init__(self, api_key, base_url, text_model, vision_model, max_tokens_cap, timeout=45.0):
+        self.messages = _GroqMessages(api_key, base_url, text_model,
+                                      vision_model, max_tokens_cap, timeout)
+
+
+# Prioridade: Groq (gratis) se houver GROQ_API_KEY; senao chave Anthropic
+# propria (Render/producao); senao o proxy de IA da Replit (AI_INTEGRATIONS_*).
 _OWN_ANTHROPIC_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-if _OWN_ANTHROPIC_KEY:
+if _GROQ_API_KEY:
+    _anthropic_client = _GroqAnthropicShim(
+        _GROQ_API_KEY, _GROQ_BASE_URL, _GROQ_MODEL_TEXT,
+        _GROQ_MODEL_VISION, _GROQ_MAX_TOKENS, timeout=45.0
+    )
+    print(f'[llm] usando Groq (texto={_GROQ_MODEL_TEXT}, visao={_GROQ_MODEL_VISION})', flush=True)
+elif _OWN_ANTHROPIC_KEY:
     _anthropic_client = Anthropic(
         api_key=_OWN_ANTHROPIC_KEY,
         timeout=45.0,
         max_retries=1
     )
+    print('[llm] usando Anthropic (chave propria)', flush=True)
 else:
     _anthropic_client = Anthropic(
         api_key=os.environ.get("AI_INTEGRATIONS_ANTHROPIC_API_KEY", "dummy"),
@@ -1678,6 +1817,7 @@ else:
         timeout=45.0,
         max_retries=1
     )
+    print('[llm] usando Anthropic (proxy Replit)', flush=True)
 
 # === OCR VIA CLAUDE VISION (fallback para PDFs escaneados) ===
 def _ocr_imagens_via_vision(images: list, numeros_pagina: list = None) -> str:
